@@ -1,136 +1,208 @@
-# 🚓 Projeto Docker FiveM
+# 🚀 GitOps FiveM com Jenkins + Docker Compose
 
-Este projeto tem como objetivo facilitar o deploy de um servidor [FiveM](https://fivem.net/) com Docker, incluindo serviços de Apache, MySQL, Nginx e CI com Drone CI. Ideal para servidores de roleplay ou ambientes de teste baseados em GTA V.
+Este projeto implementa um **fluxo GitOps** para **deploy automático de um servidor FiveM**, utilizando **Jenkins**, **Docker Compose** e **Webhooks Git**.
+
+Sempre que houver um **push na branch `master`**, o Jenkins é notificado via webhook, executa o pipeline e realiza o deploy automaticamente no servidor.
 
 ---
 
-## 📁 Estrutura do Projeto
+## 🧱 Arquitetura
 
+```text
+┌──────────────┐
+│   GitHub     │
+│  (Repo Git)  │
+└─────┬────────┘
+      │ push (master)
+┌─────▼────────┐
+│   Webhook    │
+└─────┬────────┘
+┌─────▼────────┐
+│   Jenkins    │  CI/CD
+│ (Controller) │
+└─────┬────────┘
+┌─────▼────────┐
+│ Jenkins Agent│  (Host)
+│  Docker CLI  │
+└─────┬────────┘
+┌─────▼────────┐
+│ Docker       │
+│ Compose      │
+└─────┬────────┘
+┌─────▼────────┐
+│ FiveM + MySQL│
+└──────────────┘
 ```
-docker-fivem/
-├── apache/             # Configuração do Apache (porta 8080)
-├── backup/             # Backup do banco de dados (ex: .sql)
-├── cfx-server/         # Binários e dados do FiveM
-├── fxserver/           # Configs e recursos do servidor FiveM
-├── nginx/              # Configurações do Nginx (reverse proxy, HTTPS)
-├── .env                # Variáveis de ambiente
-├── .drone.yml          # Pipeline CI para Drone
-├── .gitignore
-├── docker-compose.yml  # Orquestração dos containers
-├── start.sh            # Script automatizado de build, restore e deploy
-└── README.md           # Este arquivo
+
+---
+
+## 📂 Estrutura do Projeto
+
+```bash
+/fivem
+├── docker-compose.yaml
+├── .env
+├── apache/
+├── fxserver/
+├── resources/
+├── start/
+└── Jenkinsfile
 ```
 
 ---
 
-## ⚙️ Pré-requisitos
+## 🔐 Variáveis de Ambiente (.env)
 
-- Docker & Docker Compose
-- Git
-- Acesso root ou permissões Docker
-- Chaves de acesso (API do GitHub, licença FiveM, etc.)
-
----
-
-## 🔧 Variáveis `.env`
+O arquivo `.env` é utilizado pelo Docker Compose e **não deve ser versionado**.
 
 Exemplo:
 
 ```env
-MYSQL_ROOT_PASSWORD=root
+steamKey=XXXXXXX
+licenseKey=YYYYYYY
+MYSQL_ROOT_PASSWORD=strongpassword
 MYSQL_DATABASE=fivem
-MYSQL_USER=fivemuser
-MYSQL_PASSWORD=strongpassword
-TIMEZONE=America/Sao_Paulo
-
-steamKey=SUA_STEAM_KEY
-licenseKey=SUA_LICENSE_KEY
-
-DRONE_GITHUB_CLIENT_ID=seu_client_id
-DRONE_GITHUB_CLIENT_SECRET=seu_client_secret
-DRONE_RPC_SECRET=secreto
-DRONE_SERVER_HOST=drone.seudominio.com
-DRONE_SERVER_PROTO=https
-DRONE_SERVER_PROXY_PATH=/drone
-DRONE_COOKIE_SECRET=seu_cookie
-DRONE_USER=admin
+MYSQL_USER=fivem
+MYSQL_PASSWORD=fivem123
 ```
 
 ---
 
-## 🚀 Como usar
+## ⚙️ Jenkins Agent (Host)
 
-### Inicializar o servidor
+O Jenkins **não executa Docker dentro do container**, ele utiliza:
+
+* Jenkins Controller (Docker)
+* Jenkins Agent rodando diretamente no host
+
+Processo do agent:
 
 ```bash
-chmod +x start.sh
-./start.sh
+/usr/bin/java -jar /opt/ci/jenkins/agent/agent.jar \
+  -url http://JENKINS_URL \
+  -secret ******** \
+  -name Fivem \
+  -workDir /workspace
 ```
 
-Esse script faz:
+📌 O workspace real do deploy é:
 
-1. Build dos containers
-2. Importação do dump SQL (`backup/sql/creawork.sql`)
-3. Subida dos serviços (`mysql`, `apache`, `fivem`, `drone`, `runner`, `nginx`)
-4. Exibe os logs ao final
+```
+/fivem
+```
 
-### Comandos úteis
+---
+
+## 📜 Jenkinsfile (Resumo do Fluxo)
+
+O pipeline executa:
+
+1️⃣ Para containers antigos
+2️⃣ Pull da imagem no Harbor
+3️⃣ Sobe banco de dados (MySQL)
+4️⃣ Sobe Apache + FiveM
+
+Fluxo resumido:
+
+```groovy
+pipeline {
+  agent { label 'Fivem' }
+
+  stages {
+    stage('Preparar host') {
+      steps {
+        sh 'docker compose -f /fivem/docker-compose.yaml down'
+      }
+    }
+
+    stage('Pull da imagem') {
+      steps {
+        sh 'docker pull 192.168.0.104:80/fivem/fivem-server:latest'
+      }
+    }
+
+    stage('Deploy MySQL') {
+      steps {
+        sh 'docker compose -f /fivem/docker-compose.yaml up -d mysql'
+      }
+    }
+
+    stage('Deploy Apache e FiveM') {
+      steps {
+        sh 'docker compose -f /fivem/docker-compose.yaml up -d apache fivem'
+      }
+    }
+  }
+}
+```
+
+---
+
+## 🔔 Webhook Git (GitOps)
+
+### URL do Webhook
+
+```text
+http://JENKINS_IP:PORT/github-webhook/
+```
+
+### Configurações
+
+* Content type: `application/json`
+* Trigger: `Push events`
+* SSL verification:
+
+  * ❌ Disable (HTTP / IP)
+  * ✅ Enable (HTTPS com certificado válido)
+
+---
+
+## ✅ Como validar o GitOps
+
+1️⃣ Faça uma alteração no repositório
+2️⃣ Commit + push para `master`
+3️⃣ Verifique:
+
+* Webhook → `200 OK`
+* Jenkins Job iniciado automaticamente
+
+---
+
+## 🧪 Comandos Úteis
 
 ```bash
-docker compose up -d         # Subir containers
-docker compose down          # Derrubar containers
-docker compose logs -f       # Ver logs em tempo real
-docker compose build         # Rebuild das imagens
+# Ver containers
+ docker ps
+
+# Logs do FiveM
+ docker compose -f /fivem/docker-compose.yaml logs -f fivem
+
+# Logs do MySQL
+ docker compose -f /fivem/docker-compose.yaml logs -f mysql
 ```
 
 ---
 
-## 🧪 CI/CD com Drone
+## 🛡️ Boas Práticas GitOps
 
-Este projeto inclui Drone CI:
-
-- `/drone` como path base
-- Runner configurado
-- Montagem do repositório como `/repo`
-
-Configure seus segredos no painel da Drone para evitar exposição de variáveis sensíveis.
+✔ Jenkinsfile versionado
+✔ Deploy somente via Git
+✔ Sem acesso manual ao servidor
+✔ `.env` fora do repositório
+✔ Agent separado do Controller
 
 ---
 
-## 🛠️ Scripts
+## 📌 Próximos Passos
 
-- **start.sh**: automatiza todo o processo de deploy
-- Inclui restauração automática do banco `creawork` com `INSERT IGNORE`
-
----
-
-## 🧠 Dicas
-
-- O diretório `fxserver/resources` deve conter seus scripts, mods e configs.
-- Certifique-se de que o Nginx possui os certificados válidos em `/etc/letsencrypt`.
+* HTTPS no Jenkins
+* Branch protection (`master`)
+* Pipeline com rollback
+* Healthcheck pós-deploy
+* Monitoramento (Prometheus / Grafana)
 
 ---
 
-## 🤝 Contribuindo
+🔥 **Git é a única fonte da verdade.**
 
-1. Fork o repositório
-2. Crie uma branch: `git checkout -b minha-feature`
-3. Commit: `git commit -m "feat: minha feature"`
-4. Push: `git push origin minha-feature`
-5. Abra um Pull Request
-
----
-
-## 📄 Licença
-
-Este projeto está licenciado sob a [MIT License](LICENSE).
-
----
-
-## 📬 Contato
-
-- GitHub: [@webertnatan](https://github.com/webertnatan)
-- Email: webertnatan2@gmail.com
-- Email: moiseslima89507@gmail.com
-
-**Feito com 💙 para a comunidade FiveM**
+Qualquer mudança no servidor deve vir do repositório.
