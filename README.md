@@ -205,4 +205,4 @@ http://JENKINS_IP:PORT/github-webhook/
 
 🔥 **Git é a única fonte da verdade.**
 
-Qualquer mudança no servidor deve vir do repositório.
+Qualquer mudança no servidor deve vir do repositório, isso.
